@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Мой Диктофон Pro</title>
+    <style>
+        :root { --red: #ff3b30; --bg: #000; --card: #1c1c1e; }
+        body { 
+            background: var(--bg); 
+            color: white; 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            padding: 20px; 
+            margin: 0; 
+        }
+        .container { 
+            background: var(--card); 
+            width: 100%; 
+            max-width: 400px; 
+            padding: 30px; 
+            border-radius: 30px; 
+            text-align: center; 
+            box-sizing: border-box; 
+            box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+        }
+        
+        /* Визуализатор */
+        #visualizer { 
+            width: 100%; 
+            height: 80px; 
+            margin-bottom: 20px; 
+            background: #2c2c2e; 
+            border-radius: 15px; 
+            display: block;
+        }
+        
+        #timer { 
+            font-size: 3.5rem; 
+            font-weight: 200; 
+            margin-bottom: 20px; 
+            font-variant-numeric: tabular-nums; /* Чтобы цифры не дергались */
+        }
+        
+        /* Кнопка записи */
+        .main-btn { 
+            width: 80px; 
+            height: 80px; 
+            border-radius: 50%; 
+            border: 4px solid rgba(255,255,255,0.1); 
+            cursor: pointer; 
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); 
+            outline: none; 
+            display: flex; 
+            align-items: center; 
+            justify-content: center;
+        }
+        .record-mode { background: var(--red); }
+        .stop-mode { 
+            background: white; 
+            border-radius: 12px; 
+            width: 40px; 
+            height: 40px; 
+        }
+        
+        /* Список записей */
+        .recordings-list { 
+            margin-top: 30px; 
+            width: 100%; 
+            max-height: 400px; 
+            overflow-y: auto; 
+        }
+        .audio-item { 
+            background: #2c2c2e; 
+            padding: 15px; 
+            border-radius: 20px; 
+            margin-bottom: 12px; 
+            display: flex; 
+            flex-direction: column; 
+            gap: 10px; 
+            animation: fadeIn 0.3s ease-out;
+        }
+        .audio-header { display: flex; justify-content: space-between; align-items: center; }
+        .audio-header span { font-size: 13px; font-weight: 500; color: #8e8e93; }
+        
+        .controls-group { display: flex; gap: 8px; }
+        .btn-small { 
+            border: none; 
+            padding: 6px 12px; 
+            border-radius: 8px; 
+            cursor: pointer; 
+            font-size: 11px; 
+            font-weight: 600; 
+            text-decoration: none;
+            transition: 0.2s;
+        }
+        .delete-btn { background: rgba(255, 59, 48, 0.15); color: var(--red); }
+        .download-btn { background: rgba(255, 255, 255, 0.1); color: #fff; }
+        .btn-small:hover { opacity: 0.8; }
+        
+        audio { 
+            width: 100%; 
+            height: 35px; 
+            filter: invert(1) hue-rotate(180deg) brightness(1.5); 
+        }
+        
+        @keyframes fadeIn { 
+            from { opacity: 0; transform: translateY(10px); } 
+            to { opacity: 1; transform: translateY(0); } 
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <canvas id="visualizer"></canvas>
+        <div id="timer">00:00</div>
+        <div style="height: 100px; display: flex; align-items: center; justify-content: center;">
+            <button id="actionBtn" class="main-btn record-mode"></button>
+        </div>
+        <div class="recordings-list" id="recordingsList"></div>
+    </div>
+
+    <script>
+        let mediaRecorder;
+        let chunks = [];
+        let startTime;
+        let timerInterval;
+        let audioCtx, analyser, source, animationId;
+
+        const actionBtn = document.getElementById('actionBtn');
+        const timerDisplay = document.getElementById('timer');
+        const recordingsList = document.getElementById('recordingsList');
+        const canvas = document.getElementById('visualizer');
+        const ctx = canvas.getContext('2d');
+
+        // Настройка разрешения Canvas
+        function setupCanvas() {
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = canvas.offsetWidth * dpr;
+            canvas.height = canvas.offsetHeight * dpr;
+            ctx.scale(dpr, dpr);
+        }
+        setupCanvas();
+
+        async function startRecording() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                
+                // Инициализация аудио для визуализатора
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                analyser = audioCtx.createAnalyser();
+                source = audioCtx.createMediaStreamSource(stream);
+                source.connect(analyser);
+                analyser.fftSize = 256;
+                
+                const bufferLength = analyser.frequencyBinCount;
+                const dataArray = new Uint8Array(bufferLength);
+
+                mediaRecorder = new MediaRecorder(stream);
+                chunks = []; 
+                
+                mediaRecorder.ondataavailable = e => chunks.push(e.data);
+                mediaRecorder.onstop = saveRecord;
+                
+                mediaRecorder.start();
+                draw(dataArray, bufferLength);
+
+                startTime = Date.now();
+                timerInterval = setInterval(updateTimer, 1000);
+                
+                actionBtn.classList.replace('record-mode', 'stop-mode');
+            } catch (err) {
+                console.error(err);
+                alert("Доступ к микрофону отклонен или не поддерживается.");
+            }
+        }
+
+        function updateTimer() {
+            const elapsed = Math.floor((Date.now() - startTime) / 1000);
+            const m = Math.floor(elapsed / 60).toString().padStart(2, '0');
+            const s = (elapsed % 60).toString().padStart(2, '0');
+            timerDisplay.innerText = `${m}:${s}`;
+        }
+
+        function stopRecording() {
+            mediaRecorder.stop();
+            // Останавливаем все треки микрофона
+            mediaRecorder.stream.getTracks().forEach(track => track.stop());
+            
+            clearInterval(timerInterval);
+            cancelAnimationFrame(animationId);
+            
+            timerDisplay.innerText = "00:00";
+            actionBtn.classList.replace('stop-mode', 'record-mode');
+            
+            if(audioCtx) audioCtx.close();
+            // Очищаем холст
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        function saveRecord() {
+            const blob = new Blob(chunks, { type: 'audio/webm' });
+            const url = URL.createObjectURL(blob);
+            const timeLabel = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+            
+            const div = document.createElement('div');
+            div.className = 'audio-item';
+            div.innerHTML = `
+                <div class="audio-header">
+                    <span>Запись ${timeLabel}</span>
+                    <div class="controls-group">
+                        <a href="${url}" download="Запись_${timeLabel}.webm" class="btn-small download-btn">Скачать</a>
+                        <button class="btn-small delete-btn" onclick="this.closest('.audio-item').remove()">Удалить</button>
+                    </div>
+                </div>
+                <audio src="${url}" controls></audio>
+            `;
+            recordingsList.prepend(div);
+        }
+
+        function draw(dataArray, bufferLength) {
+            animationId = requestAnimationFrame(() => draw(dataArray, bufferLength));
+            analyser.getByteFrequencyData(dataArray);
+
+            ctx.fillStyle = '#2c2c2e';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            const barWidth = (canvas.offsetWidth / bufferLength) * 2.5;
+            let x = 0;
+
+            for(let i = 0; i < bufferLength; i++) {
+                const barHeight = (dataArray[i] / 255) * canvas.offsetHeight;
+                
+                // Рисуем скругленные столбики
+                ctx.fillStyle = i % 2 === 0 ? '#ff3b30' : '#ff7b7b';
+                ctx.fillRect(x, (canvas.offsetHeight - barHeight) / 2, 2, barHeight);
+                x += barWidth + 1;
+            }
+        }
+
+        actionBtn.onclick = () => {
+            if (actionBtn.classList.contains('record-mode')) startRecording();
+            else stopRecording();
+        };
+
+        // Перерисовываем холст при изменении размера окна
+        window.onresize = setupCanvas;
+    </script>
+</body>
+</html>
